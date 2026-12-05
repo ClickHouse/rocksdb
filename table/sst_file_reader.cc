@@ -85,6 +85,11 @@ Status SstFileReader::Open(const std::string& file_path) {
   return s;
 }
 
+void SstFileReader::MayMatch(const ReadOptions& read_options, const Slice* keys,
+                             size_t num_keys, bool* results) {
+  rep_->table_reader->MayMatch(read_options, keys, num_keys, results);
+}
+
 std::vector<Status> SstFileReader::MultiGet(
     const ReadOptions& roptions, const std::vector<Slice>& keys,
     std::vector<PinnableSlice>* values) {

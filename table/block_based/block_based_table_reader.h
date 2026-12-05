@@ -302,6 +302,9 @@ class BlockBasedTable : public TableReader, public SameFileBlobReader {
                                    size_t* payload_size,
                                    size_t* record_size) const;
 
+  void MayMatch(const ReadOptions& read_options, const Slice* user_keys,
+                size_t num_keys, bool* results) override;
+
   Status MultiGetFilter(const ReadOptions& read_options,
                         const SliceTransform* prefix_extractor,
                         MultiGetRange* mget_range) override;
