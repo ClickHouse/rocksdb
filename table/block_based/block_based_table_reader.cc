@@ -2848,26 +2848,22 @@ void BlockBasedTable::MayMatch(const ReadOptions& read_options,
                                const Slice* user_keys, size_t num_keys,
                                bool* results) {
   FilterBlockReader* const filter = rep_->filter.get();
-  // A full filter is probed with the user key alone. A partitioned filter
-  // needs an internal key per key to find its partition; it is not supported.
-  if (!filter || !rep_->whole_key_filtering ||
-      rep_->filter_type != Rep::FilterType::kFullFilter) {
-    for (size_t i = 0; i < num_keys; ++i) {
-      results[i] = true;
-    }
+  // Every key may match without a filter, with a partitioned filter, which
+  // needs an internal key per key to find its partition, or with a prefix-only
+  // filter (whole_key_filtering = false), for which KeyMayMatch answers true.
+  if (!filter || rep_->filter_type != Rep::FilterType::kFullFilter) {
+    TableReader::MayMatch(read_options, user_keys, num_keys, results);
     return;
   }
 
-  // A filter block that is not resident reads as "may match".
+  // A filter block that is not resident reads as "may match". The filter holds
+  // user keys without timestamp, which is what the caller passes.
   ReadOptions no_io_options = read_options;
   no_io_options.read_tier = kBlockCacheTier;
-  const size_t ts_sz =
-      rep_->internal_comparator.user_comparator()->timestamp_size();
   for (size_t i = 0; i < num_keys; ++i) {
-    results[i] =
-        filter->KeyMayMatch(StripTimestampFromUserKey(user_keys[i], ts_sz),
-                            /*const_ikey_ptr=*/nullptr, /*get_context=*/nullptr,
-                            /*lookup_context=*/nullptr, no_io_options);
+    results[i] = filter->KeyMayMatch(user_keys[i], /*const_ikey_ptr=*/nullptr,
+                                     /*get_context=*/nullptr,
+                                     /*lookup_context=*/nullptr, no_io_options);
   }
 }
 

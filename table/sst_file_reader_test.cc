@@ -814,31 +814,57 @@ TEST_F(SstFileReaderTest, MayMatchUsesBloomFilter) {
   // The first num_present keys are in the file, the rest are not.
   std::vector<Slice> keys(storage.begin(), storage.end());
   std::unique_ptr<bool[]> may_match(new bool[keys.size()]);
-  reader.MayMatch(keys.data(), keys.size(), may_match.get());
+  reader.MayMatch(ReadOptions(), keys.data(), keys.size(), may_match.get());
   size_t absent_rejected = 0;
   for (size_t i = 0; i < num_present; i++) {
     ASSERT_TRUE(may_match[i]);
     absent_rejected += may_match[num_present + i] ? 0 : 1;
   }
   ASSERT_GE(absent_rejected, num_present * 9 / 10);
+
+  // An empty batch writes nothing.
+  bool untouched = false;
+  reader.MayMatch(ReadOptions(), keys.data(), 0, &untouched);
+  ASSERT_FALSE(untouched);
 }
 
-TEST_F(SstFileReaderTest, MayMatchReturnsAllTrueWithoutFilter) {
-  std::vector<std::string> storage;
+TEST_F(SstFileReaderTest, MayMatchReturnsAllTrueWhenFilterCannotAnswer) {
+  BlockBasedTableOptions no_filter;
+  BlockBasedTableOptions prefix_only;
+  prefix_only.filter_policy.reset(NewBloomFilterPolicy(10));
+  prefix_only.whole_key_filtering = false;
+  BlockBasedTableOptions partitioned;
+  partitioned.filter_policy.reset(NewBloomFilterPolicy(10));
+  partitioned.index_type = BlockBasedTableOptions::kTwoLevelIndexSearch;
+  partitioned.partition_filters = true;
+
+  std::vector<std::string> present;
   for (uint64_t i = 0; i < kNumKeys; i++) {
-    storage.emplace_back(EncodeAsString(i));
+    present.emplace_back(EncodeAsString(i));
   }
-  CreateFile(sst_name_, storage);
-  storage.emplace_back("not-present");
+  // Absent keys whose prefixes are absent too, so any probe of the filter
+  // would reject most of them.
+  std::vector<std::string> absent;
+  for (uint64_t i = 0; i < kNumKeys; i++) {
+    absent.emplace_back("absent" + EncodeAsString(i));
+  }
+  std::vector<Slice> keys(absent.begin(), absent.end());
 
-  SstFileReader reader(options_);
-  ASSERT_OK(reader.Open(sst_name_));
+  for (const auto* table_options : {&no_filter, &prefix_only, &partitioned}) {
+    SCOPED_TRACE(table_options == &no_filter     ? "no filter"
+                 : table_options == &prefix_only ? "prefix-only filter"
+                                                 : "partitioned filter");
+    options_.table_factory.reset(NewBlockBasedTableFactory(*table_options));
+    options_.prefix_extractor.reset(NewFixedPrefixTransform(4));
+    CreateFile(sst_name_, present);
 
-  std::vector<Slice> keys(storage.begin(), storage.end());
-  std::unique_ptr<bool[]> may_match(new bool[keys.size()]);
-  reader.MayMatch(keys.data(), keys.size(), may_match.get());
-  for (size_t i = 0; i < keys.size(); i++) {
-    ASSERT_TRUE(may_match[i]);
+    SstFileReader reader(options_);
+    ASSERT_OK(reader.Open(sst_name_));
+    std::unique_ptr<bool[]> may_match(new bool[keys.size()]);
+    reader.MayMatch(ReadOptions(), keys.data(), keys.size(), may_match.get());
+    for (size_t i = 0; i < keys.size(); i++) {
+      ASSERT_TRUE(may_match[i]);
+    }
   }
 }
 
@@ -1100,6 +1126,40 @@ TEST_F(SstFileReaderTimestampTest, Basic) {
 
     CheckFile(EncodeAsUint64(ts), output_descs);
   }
+}
+
+TEST_F(SstFileReaderTimestampTest, MayMatchTakesKeysWithoutTimestamp) {
+  BlockBasedTableOptions table_options;
+  table_options.filter_policy.reset(NewBloomFilterPolicy(10));
+  options_.table_factory.reset(NewBlockBasedTableFactory(table_options));
+
+  const size_t num_present = 100;
+  std::vector<std::string> storage;
+  for (uint64_t k = 0; k < 2 * num_present; ++k) {
+    storage.emplace_back(EncodeAsString(k));
+  }
+  std::vector<InputKeyValueDesc> input_descs;
+  for (size_t i = 0; i < num_present; ++i) {
+    input_descs.emplace_back(
+        /* key */ storage[i], /* timestamp */ EncodeAsUint64(1),
+        /* value */ storage[i], /* is_delete */ false,
+        /* use_contiguous_buffer */ false);
+  }
+  CreateFile(input_descs);
+
+  SstFileReader reader(options_);
+  ASSERT_OK(reader.Open(sst_name_));
+
+  // The first num_present keys are in the file, the rest are not.
+  std::vector<Slice> keys(storage.begin(), storage.end());
+  std::unique_ptr<bool[]> may_match(new bool[keys.size()]);
+  reader.MayMatch(ReadOptions(), keys.data(), keys.size(), may_match.get());
+  size_t absent_rejected = 0;
+  for (size_t i = 0; i < num_present; ++i) {
+    ASSERT_TRUE(may_match[i]);
+    absent_rejected += may_match[num_present + i] ? 0 : 1;
+  }
+  ASSERT_GE(absent_rejected, num_present * 9 / 10);
 }
 
 TEST_F(SstFileReaderTimestampTest, TimestampsOutOfOrder) {
