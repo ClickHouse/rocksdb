@@ -2844,6 +2844,33 @@ Status BlockBasedTable::MultiGetFilter(const ReadOptions& read_options,
   return Status::OK();
 }
 
+void BlockBasedTable::MayMatch(const ReadOptions& read_options,
+                               const Slice* user_keys, size_t num_keys,
+                               bool* results) {
+  FilterBlockReader* const filter = rep_->filter.get();
+  // A full filter is probed with the user key alone. A partitioned filter
+  // needs an internal key per key to find its partition; it is not supported.
+  if (!filter || !rep_->whole_key_filtering ||
+      rep_->filter_type != Rep::FilterType::kFullFilter) {
+    for (size_t i = 0; i < num_keys; ++i) {
+      results[i] = true;
+    }
+    return;
+  }
+
+  // A filter block that is not resident reads as "may match".
+  ReadOptions no_io_options = read_options;
+  no_io_options.read_tier = kBlockCacheTier;
+  const size_t ts_sz =
+      rep_->internal_comparator.user_comparator()->timestamp_size();
+  for (size_t i = 0; i < num_keys; ++i) {
+    results[i] =
+        filter->KeyMayMatch(StripTimestampFromUserKey(user_keys[i], ts_sz),
+                            /*const_ikey_ptr=*/nullptr, /*get_context=*/nullptr,
+                            /*lookup_context=*/nullptr, no_io_options);
+  }
+}
+
 Status BlockBasedTable::Prefetch(const ReadOptions& read_options,
                                  const Slice* const begin,
                                  const Slice* const end) {

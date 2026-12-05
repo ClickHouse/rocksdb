@@ -31,6 +31,15 @@ class SstFileReader {
   // If "snapshot" is nullptr, the iterator returns only the latest keys.
   Iterator* NewIterator(const ReadOptions& options);
 
+  // Bloom-only batch check that never does I/O. For each key, false means the
+  // key is definitely absent; true means it may be present or the reader
+  // cannot answer from memory (no filter, prefix-only filter, partitioned
+  // filter, or filter block not resident).
+  void MayMatch(const ReadOptions& read_options, const Slice* keys,
+                size_t num_keys, bool* results);
+  // Equivalent to MayMatch(ReadOptions(), keys, num_keys, results).
+  void MayMatch(const Slice* keys, size_t num_keys, bool* results);
+
   // MultiGet to fetch a set of keys from the SST
   std::vector<Status> MultiGet(const ReadOptions& options,
                                const std::vector<Slice>& keys,

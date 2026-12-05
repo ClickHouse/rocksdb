@@ -794,6 +794,54 @@ TEST_F(SstFileReaderTest, Uint64Comparator) {
   CreateFileAndCheck(keys);
 }
 
+TEST_F(SstFileReaderTest, MayMatchUsesBloomFilter) {
+  BlockBasedTableOptions table_options;
+  table_options.filter_policy.reset(NewBloomFilterPolicy(10));
+  options_.table_factory.reset(NewBlockBasedTableFactory(table_options));
+
+  // A multiple of three: CreateFile writes keys in groups of three.
+  const size_t num_present = 99;
+  std::vector<std::string> storage;
+  for (uint64_t i = 0; i < 2 * num_present; i++) {
+    storage.emplace_back(EncodeAsString(i));
+  }
+  CreateFile(sst_name_, std::vector<std::string>(
+                            storage.begin(), storage.begin() + num_present));
+
+  SstFileReader reader(options_);
+  ASSERT_OK(reader.Open(sst_name_));
+
+  // The first num_present keys are in the file, the rest are not.
+  std::vector<Slice> keys(storage.begin(), storage.end());
+  std::unique_ptr<bool[]> may_match(new bool[keys.size()]);
+  reader.MayMatch(keys.data(), keys.size(), may_match.get());
+  size_t absent_rejected = 0;
+  for (size_t i = 0; i < num_present; i++) {
+    ASSERT_TRUE(may_match[i]);
+    absent_rejected += may_match[num_present + i] ? 0 : 1;
+  }
+  ASSERT_GE(absent_rejected, num_present * 9 / 10);
+}
+
+TEST_F(SstFileReaderTest, MayMatchReturnsAllTrueWithoutFilter) {
+  std::vector<std::string> storage;
+  for (uint64_t i = 0; i < kNumKeys; i++) {
+    storage.emplace_back(EncodeAsString(i));
+  }
+  CreateFile(sst_name_, storage);
+  storage.emplace_back("not-present");
+
+  SstFileReader reader(options_);
+  ASSERT_OK(reader.Open(sst_name_));
+
+  std::vector<Slice> keys(storage.begin(), storage.end());
+  std::unique_ptr<bool[]> may_match(new bool[keys.size()]);
+  reader.MayMatch(keys.data(), keys.size(), may_match.get());
+  for (size_t i = 0; i < keys.size(); i++) {
+    ASSERT_TRUE(may_match[i]);
+  }
+}
+
 TEST_F(SstFileReaderTest, ReadOptionsOutOfScope) {
   // Repro a bug where the SstFileReader depended on its configured ReadOptions
   // outliving it.

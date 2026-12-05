@@ -156,6 +156,18 @@ class TableReader {
     return Status::NotSupported();
   }
 
+  // Bloom-only batch check without I/O: for each user key, false means the key
+  // is definitely absent; true means it may be present or the table cannot
+  // answer from memory.
+  // Default: all keys may match (no filter or unsupported table type).
+  virtual void MayMatch(const ReadOptions& /*read_options*/,
+                        const Slice* /*user_keys*/, size_t num_keys,
+                        bool* results) {
+    for (size_t i = 0; i < num_keys; ++i) {
+      results[i] = true;
+    }
+  }
+
   virtual void MultiGet(const ReadOptions& readOptions,
                         const MultiGetContext::Range* mget_range,
                         const SliceTransform* prefix_extractor,
