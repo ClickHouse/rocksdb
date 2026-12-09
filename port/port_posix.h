@@ -54,6 +54,7 @@
 #include <pthread.h>
 #include <stdint.h>
 #include <string.h>
+#include <sys/types.h>
 
 #include <limits>
 #include <string>
